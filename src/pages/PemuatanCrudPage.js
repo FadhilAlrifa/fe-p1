@@ -12,6 +12,7 @@ const initialFormData = {
     ton_muat: 0,
     target: 2000,
     id_laporan: null,
+    // Note: jam_muat tidak ada di form state, akan diinjeksi 0 saat submit
 };
 
 const PemuatanCrudPage = () => {
@@ -22,22 +23,22 @@ const PemuatanCrudPage = () => {
     const [isLoading, setIsLoading] = useState(true);
     const [isEditMode, setIsEditMode] = useState(false);
 
-    // State Filter BARU
     const [filterUnitId, setFilterUnitId] = useState('');
     const [filterDate, setFilterDate] = useState('');
 
-    // State Notifikasi
     const [error, setError] = useState(null);
-    const [successMessage, setSuccessMessage] = useState('');
+    const [successMessage, setSuccessMessage] = useState(null);
 
-    // Logika Total Muat Tercatat
     const tonMuatTercatat = parseFloat(formData.ton_muat || 0);
 
-    // --- LOGIKA FILTERING TABEL ---
+    // --- LOGIKA FILTERING TABEL (useMemo) ---
     const filteredLaporan = useMemo(() => {
         if (!laporan) return [];
 
         let filtered = laporan;
+
+        const validUnitIds = new Set(units.map(u => u.id_unit.toString()));
+        filtered = filtered.filter(item => validUnitIds.has(item.id_unit.toString()));
 
         if (filterUnitId) {
             filtered = filtered.filter(item => item.id_unit.toString() === filterUnitId);
@@ -48,9 +49,53 @@ const PemuatanCrudPage = () => {
         }
 
         return filtered;
-    }, [laporan, filterUnitId, filterDate]);
+    }, [laporan, filterUnitId, filterDate, units]);
 
-    // --- LOGIC HANDLERS ---
+
+    // --- UTILITY FUNGSI DOWNLOAD BARU ---
+    const exportToCSV = () => {
+        if (filteredLaporan.length === 0) {
+            return alert("Tidak ada data untuk diekspor.");
+        }
+
+        const headers = [
+            "Tanggal", "Unit Kerja", "Target (Ton)", "Jam Muat (Jam)", "Ton Muat (Ton)"
+        ];
+
+        const csvRows = filteredLaporan.map(item => {
+            const unitName = getUnitName(item.id_unit);
+
+            // ---- FIX UTAMA: Gunakan tanggal asli (tanpa +1 / -1 hari) ---- //
+            const dateObj = new Date(item.tanggal);
+            const formattedDate = dateObj.toLocaleDateString('en-GB'); // dd/mm/yyyy
+
+            return [
+                `"${formattedDate}"`,
+                `"${unitName}"`,
+                item.target,
+                item.jam_muat,
+                item.ton_muat
+            ].join(',');
+        });
+
+        const csvContent = [headers.join(','), ...csvRows].join('\n');
+
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(blob);
+        link.setAttribute(
+            "download",
+            `Laporan_Pemuatan_${PAGE_GROUP_NAME}_${new Date().toISOString().split('T')[0]}.csv`
+        );
+
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    };
+
+
+
+    // --- HANDLERS ---
 
     const handleChange = (e) => {
         const { name, value } = e.target;
@@ -71,7 +116,7 @@ const PemuatanCrudPage = () => {
             jam_muat: parseFloat(laporanData.jam_muat) || 0, // Ambil jam_muat untuk payload PUT
         });
         setIsEditMode(true);
-        setSuccessMessage('');
+        setSuccessMessage(null);
         setError(null);
         window.scrollTo(0, 0);
     };
@@ -85,6 +130,7 @@ const PemuatanCrudPage = () => {
     const fetchMasterData = async () => {
         try {
             const unitsRes = await axios.get(`${API_URL}/units`);
+
             let filteredUnits = unitsRes.data.filter(unit => unit.group_name === PAGE_GROUP_NAME);
             setUnits(filteredUnits);
 
@@ -98,7 +144,7 @@ const PemuatanCrudPage = () => {
     };
 
     const fetchLaporan = async () => {
-        if (!isAdmin) { setIsLoading(false); return; } // Pencegahan akses
+        if (!isAdmin) { setIsLoading(false); return; }
         setIsLoading(true);
         try {
             const res = await axios.get(`${API_URL}/${REPORT_API}/all`);
@@ -113,11 +159,7 @@ const PemuatanCrudPage = () => {
 
     useEffect(() => {
         fetchMasterData();
-        if (user) {
-            fetchLaporan();
-        } else {
-            setIsLoading(false);
-        }
+        if (user) { fetchLaporan(); } else { setIsLoading(false); }
     }, [user, isAdmin]);
 
     // --- CRUD OPERATION HANDLERS ---
@@ -125,12 +167,13 @@ const PemuatanCrudPage = () => {
     const handleSubmit = async (e) => {
         e.preventDefault();
         setError(null);
-        setSuccessMessage('');
+        setSuccessMessage(null);
 
-        // Payload yang akan dikirim (injeksi jam_muat=0)
+        if (!formData.id_unit) { return setError("Silakan pilih Unit Kerja."); }
+
+        // PAYLOAD INJEKSI: Memastikan jam_muat selalu 0 jika tidak diinput
         const payload = {
             ...formData,
-            // Jam Muat diinjeksi 0 karena tidak ada input di form
             jam_muat: formData.jam_muat !== undefined ? formData.jam_muat : 0,
             ton_muat: parseFloat(formData.ton_muat) || 0,
             target: parseFloat(formData.target) || 0,
@@ -158,7 +201,7 @@ const PemuatanCrudPage = () => {
     const handleDelete = async (id_laporan) => {
         if (window.confirm('Anda yakin ingin menghapus laporan ini? Tindakan ini tidak dapat dibatalkan.')) {
             setError(null);
-            setSuccessMessage('');
+            setSuccessMessage(null);
             try {
                 await axios.delete(`${API_URL}/${REPORT_API}/${id_laporan}`);
                 setSuccessMessage('Laporan berhasil dihapus.');
@@ -184,6 +227,7 @@ const PemuatanCrudPage = () => {
                 className="p-2 border rounded-md focus:ring-blue-500 focus:border-blue-500"
                 step={step}
                 min="0"
+                required
                 disabled={disabled}
             />
         </div>
@@ -226,7 +270,7 @@ const PemuatanCrudPage = () => {
                             </select>
                         </div>
 
-                        {/* Input Ton Muat (Jam Muat DIHILANGKAN dari form) */}
+                        {/* Ton Muat (Jam Muat DIHILANGKAN dari form) */}
                         {renderInput('ton_muat', 'Ton Muat (Ton)', 'number', '1')}
                     </div>
 
@@ -255,7 +299,7 @@ const PemuatanCrudPage = () => {
                                 </button>
                             </>
                         ) : (
-                            <button type="submit" className="bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700 transition">
+                            <button type="submit" className="bg-blue-600 text-white px-6 py-3 rounded-lg hover:bg-blue-700 transition">
                                 Tambah Laporan
                             </button>
                         )}
@@ -265,7 +309,19 @@ const PemuatanCrudPage = () => {
 
             {/* --- DAFTAR LAPORAN (READ) --- */}
             <div className="bg-white p-6 rounded-xl shadow-lg">
-                <h2 className="text-2xl font-bold text-gray-800 mb-4 border-b pb-2">Daftar Laporan Pemuatan</h2>
+                <div className="flex justify-between items-center mb-4">
+                    <h2 className="text-2xl font-bold text-gray-800 mb-0 mt-0">Daftar Laporan Pemuatan</h2>
+
+                    {/* TOMBOL DOWNLOAD BARU DITEMPATKAN DI SINI */}
+                    <button
+                        onClick={exportToCSV}
+                        className="bg-green-600 text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-green-700 transition duration-150 flex items-center space-x-2 disabled:opacity-50"
+                        disabled={filteredLaporan.length === 0}
+                    >
+                        <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+                        <span>Download Data (.CSV)</span>
+                    </button>
+                </div>
 
                 {/* AREA FILTER BARU */}
                 <div className="flex flex-col sm:flex-row gap-4 mb-4 p-4 border rounded-md bg-gray-50">
@@ -299,8 +355,6 @@ const PemuatanCrudPage = () => {
 
                 {isLoading ? (
                     <p className="text-blue-600">Memuat data laporan...</p>
-                ) : laporan.length === 0 ? (
-                    <p className="text-gray-500">Belum ada laporan Pemuatan yang tersimpan.</p>
                 ) : (
                     <div className="overflow-x-auto bg-white rounded-xl shadow-lg">
                         <table className="min-w-full divide-y divide-gray-200">
@@ -321,7 +375,7 @@ const PemuatanCrudPage = () => {
                                     return (
                                         <tr key={item.id_laporan} className="hover:bg-yellow-50/50">
                                             <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                                                {new Date(item.tanggal).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' })}
+                                                {new Date(item.tanggal).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }).replace(/\./g, '')}
                                             </td>
                                             <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900 font-medium">
                                                 {getUnitName(item.id_unit)}

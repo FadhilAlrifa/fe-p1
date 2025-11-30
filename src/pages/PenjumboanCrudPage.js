@@ -30,18 +30,21 @@ const PenjumboanCrudPage = () => {
 
     // State Notifikasi
     const [error, setError] = useState(null);
-    const [successMessage, setSuccessMessage] = useState('');
+    const [successMessage, setSuccessMessage] = useState(null);
 
     // Perhitungan Total
     const totalProduksi = parseFloat(formData.shift_1_ton || 0) +
         parseFloat(formData.shift_2_ton || 0) +
         parseFloat(formData.shift_3_ton || 0);
 
-    // --- LOGIKA FILTERING TABEL ---
+    // --- LOGIKA FILTERING TABEL (useMemo) ---
     const filteredLaporan = useMemo(() => {
         if (!laporan) return [];
 
         let filtered = laporan;
+
+        const validUnitIds = new Set(units.map(u => u.id_unit.toString()));
+        filtered = filtered.filter(item => validUnitIds.has(item.id_unit.toString()));
 
         if (filterUnitId) {
             filtered = filtered.filter(item => item.id_unit.toString() === filterUnitId);
@@ -52,8 +55,52 @@ const PenjumboanCrudPage = () => {
         }
 
         return filtered;
-    }, [laporan, filterUnitId, filterDate]);
+    }, [laporan, filterUnitId, filterDate, units]);
 
+
+    const exportToCSV = () => {
+        if (filteredLaporan.length === 0) {
+            return alert("Tidak ada data untuk diekspor.");
+        }
+
+        const headers = [
+            "Tanggal", "Unit Kerja", "Target (Ton)", "Shift 1 (Ton)", "Shift 2 (Ton)",
+            "Shift 3 (Ton)", "Total Produksi"
+        ];
+
+        const csvRows = filteredLaporan.map(item => {
+            const unitName = getUnitName(item.id_unit);
+            const total = parseFloat(item.shift_1_ton) + parseFloat(item.shift_2_ton) + parseFloat(item.shift_3_ton);
+
+            // === Gunakan tanggal asli tanpa +1 hari === //
+            const originalDate = new Date(item.tanggal);
+            const day = String(originalDate.getDate()).padStart(2, '0');
+            const month = String(originalDate.getMonth() + 1).padStart(2, '0');
+            const year = originalDate.getFullYear();
+
+            const fixedDate = `${day}-${month}-${year}`; // hasil dd-mm-yyyy
+
+            return [
+                `"${fixedDate}"`,
+                `"${unitName}"`,
+                item.target,
+                item.shift_1_ton,
+                item.shift_2_ton,
+                item.shift_3_ton,
+                total
+            ].join(',');
+        });
+
+        const csvContent = [headers.join(','), ...csvRows].join('\n');
+
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(blob);
+        link.setAttribute("download", `Laporan_Penjumboan_${PAGE_GROUP_NAME}_${new Date().toISOString().split('T')[0]}.csv`);
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    };
 
     // --- HANDLERS ---
 
@@ -77,7 +124,7 @@ const PenjumboanCrudPage = () => {
             target: parseFloat(laporanData.target) || 0,
         });
         setIsEditMode(true);
-        setSuccessMessage('');
+        setSuccessMessage(null);
         setError(null);
         window.scrollTo(0, 0);
     };
@@ -92,11 +139,7 @@ const PenjumboanCrudPage = () => {
         try {
             const unitsRes = await axios.get(`${API_URL}/units`);
 
-            // Filter unit kerja HANYA untuk grup 'Penjumboan'
-            let filteredUnits = unitsRes.data.filter(unit =>
-                unit.group_name === PAGE_GROUP_NAME
-            );
-
+            let filteredUnits = unitsRes.data.filter(unit => unit.group_name === PAGE_GROUP_NAME);
             setUnits(filteredUnits);
 
             if (filteredUnits.length > 0 && !formData.id_unit) {
@@ -109,7 +152,7 @@ const PenjumboanCrudPage = () => {
     };
 
     const fetchLaporan = async () => {
-        if (!isAdmin) { setIsLoading(false); return; } // Pencegahan akses jika bukan Admin
+        if (!isAdmin) { setIsLoading(false); return; }
         setIsLoading(true);
         try {
             const res = await axios.get(`${API_URL}/${REPORT_API}/all`);
@@ -132,7 +175,7 @@ const PenjumboanCrudPage = () => {
     const handleSubmit = async (e) => {
         e.preventDefault();
         setError(null);
-        setSuccessMessage('');
+        setSuccessMessage(null);
 
         if (!formData.id_unit) { return setError("Silakan pilih Unit Kerja."); }
 
@@ -158,7 +201,7 @@ const PenjumboanCrudPage = () => {
     const handleDelete = async (id_laporan) => {
         if (window.confirm('Anda yakin ingin menghapus laporan ini? Tindakan ini tidak dapat dibatalkan.')) {
             setError(null);
-            setSuccessMessage('');
+            setSuccessMessage(null);
             try {
                 await axios.delete(`${API_URL}/${REPORT_API}/${id_laporan}`);
                 setSuccessMessage('Laporan berhasil dihapus.');
@@ -179,7 +222,7 @@ const PenjumboanCrudPage = () => {
             <input
                 type="number"
                 name={`shift_${shiftNum}_ton`}
-                value={formData[`shift_${shiftNum}_ton`]?.toString() || ''} // Menggunakan optional chaining untuk keamanan
+                value={formData[`shift_${shiftNum}_ton`]?.toString() || ''}
                 onChange={handleChange}
                 className="p-2 border rounded-md focus:ring-blue-500 focus:border-blue-500"
                 step="0.01"
@@ -217,7 +260,7 @@ const PenjumboanCrudPage = () => {
                                 onChange={handleChange}
                                 required
                                 className="p-2 border rounded-md"
-                                disabled={isEditMode} // Tidak bisa ganti tanggal saat edit
+                                disabled={isEditMode}
                             />
                         </div>
 
@@ -230,7 +273,7 @@ const PenjumboanCrudPage = () => {
                                 onChange={handleChange}
                                 required
                                 className="p-2 border rounded-md"
-                                disabled={isEditMode} // Tidak bisa ganti unit saat edit
+                                disabled={isEditMode}
                             >
                                 <option value="" disabled>Pilih Unit</option>
                                 {units.map(u => (
@@ -281,7 +324,7 @@ const PenjumboanCrudPage = () => {
                                 </button>
                             </>
                         ) : (
-                            <button type="submit" className="bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700 transition">
+                            <button type="submit" className="bg-blue-600 text-white px-6 py-3 rounded-lg hover:bg-blue-700 transition">
                                 Tambah Laporan
                             </button>
                         )}
@@ -291,7 +334,19 @@ const PenjumboanCrudPage = () => {
 
             {/* --- DAFTAR LAPORAN (READ) --- */}
             <div className="bg-white p-6 rounded-xl shadow-lg">
-                <h2 className="text-2xl font-bold text-gray-800 mb-4 border-b pb-2">Daftar Laporan Penjumboan</h2>
+                <div className="flex justify-between items-center mb-4">
+                    <h2 className="text-2xl font-bold text-gray-800 mb-0 mt-0">Daftar Laporan Penjumboan</h2>
+
+                    {/* TOMBOL DOWNLOAD BARU DITEMPATKAN DI SINI */}
+                    <button
+                        onClick={exportToCSV}
+                        className="bg-green-600 text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-green-700 transition duration-150 flex items-center space-x-2 disabled:opacity-50"
+                        disabled={filteredLaporan.length === 0}
+                    >
+                        <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+                        <span>Download Data (.CSV)</span>
+                    </button>
+                </div>
 
                 {/* AREA FILTER BARU */}
                 <div className="flex flex-col sm:flex-row gap-4 mb-4 p-4 border rounded-md bg-gray-50">
@@ -325,8 +380,6 @@ const PenjumboanCrudPage = () => {
 
                 {isLoading ? (
                     <p className="text-blue-600">Memuat data laporan...</p>
-                ) : laporan.length === 0 ? (
-                    <p className="text-gray-500">Belum ada laporan Penjumboan yang tersimpan.</p>
                 ) : (
                     <div className="overflow-x-auto bg-white rounded-xl shadow-lg">
                         <table className="min-w-full divide-y divide-gray-200">

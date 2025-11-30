@@ -2,12 +2,14 @@
 
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext'; 
 
 // Import komponen chart khusus
 import PackingPlantDailyChart from '../components/PackingPlantDailyChart'; 
-import PackingPlantMonthlyChart from '../components/PackingPlantMonthlyChart'; // BARU: Import chart bulanan
+import PackingPlantMonthlyChart from '../components/PackingPlantMonthlyChart'; 
 import UnitSelector from '../components/UnitSelector';
+import RilisPackingPlantChart from '../components/RilisPackingPlantChart'; 
 
 const API_URL = 'http://localhost:5000/api';
 const PAGE_GROUP_NAME = 'Packing Plant'; 
@@ -16,43 +18,87 @@ const PackingPlantDashboard = () => {
     const today = new Date();
     const { user, isAdmin } = useAuth();
     
+    // States untuk filter
     const [selectedUnit, setSelectedUnit] = useState(null);
     const [selectedMonth, setSelectedMonth] = useState(today.getMonth() + 1);
     const [selectedYear, setSelectedYear] = useState(today.getFullYear());
     
+    // State untuk data agregat Rilis (semua unit per bulan)
+    const [rilisData, setRilisData] = useState([]); 
+    
+    // State untuk data per unit yang dipilih (harian/bulanan)
     const [ppData, setPpData] = useState({ 
         dailyReport: [], 
         monthlyReport: [],
         totalProductionMTD: 0
     });
     
+    // State UI
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState(null);
+    const [allowedUnitsList, setAllowedUnitsList] = useState([]); // Untuk lookup nama unit
 
     const monthNames = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", 
                         "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
     const availableYears = [2025, 2024, 2023]; 
 
-    // --- FETCH DATA KHUSUS PACKING PLANT ---
+    // --- FETCH MASTER DATA (Untuk lookup nama unit) ---
     useEffect(() => {
-        if (selectedUnit && selectedYear && selectedMonth) {
-            setIsLoading(true);
-            setError(null);
-            
-            axios.get(`${API_URL}/packing-plant/dashboard/${selectedUnit}/${selectedYear}/${selectedMonth}`)
-                 .then(res => {
-                     setPpData(res.data);
-                     setIsLoading(false);
-                 })
-                 .catch(err => {
-                     console.error("Gagal mengambil data PP:", err);
-                     setError("Gagal memuat data dashboard Packing Plant. Cek log server.");
-                     setIsLoading(false);
-                 });
-        } else {
-            setPpData({ dailyReport: [], monthlyReport: [], totalProductionMTD: 0 });
+        const fetchUnitsList = async () => {
+            try {
+                const res = await axios.get(`${API_URL}/units`);
+                const filteredUnits = res.data.filter(unit => unit.group_name === PAGE_GROUP_NAME);
+                setAllowedUnitsList(filteredUnits);
+            } catch (err) {
+                console.error("Gagal fetch unit master:", err);
+            }
+        };
+        fetchUnitsList();
+    }, []);
+
+    // --- FUNGSI FETCH DATA HARIAN/BULANAN (1 UNIT) ---
+    const fetchPpData = async () => {
+        if (!selectedUnit || !selectedYear || !selectedMonth) {
+             setPpData({ dailyReport: [], monthlyReport: [], totalProductionMTD: 0 });
+             return;
         }
-    }, [selectedUnit, selectedYear, selectedMonth]);
+
+        setIsLoading(true);
+        setError(null);
+        
+        axios.get(`${API_URL}/packing-plant/dashboard/${selectedUnit}/${selectedYear}/${selectedMonth}`)
+             .then(res => {
+                 setPpData(res.data);
+                 setIsLoading(false);
+             })
+             .catch(err => {
+                 console.error("Gagal mengambil data PP:", err);
+                 setError("Gagal memuat data dashboard Packing Plant. Cek log server.");
+                 setIsLoading(false);
+             });
+    };
+
+    // --- FUNGSI FETCH DATA RILIS BULANAN (Semua Unit per Tahun) ---
+    const fetchRilisData = async () => {
+        if (!selectedYear) return;
+        
+        try {
+            const res = await axios.get(`${API_URL}/packing-plant/rilis/${selectedYear}`);
+            setRilisData(res.data);
+        } catch (err) {
+            console.error("Gagal ambil data rilis:", err);
+        }
+    };
+    
+    // useEffect 1: Mengambil data Harian/Bulanan (Per Unit)
+    useEffect(() => {
+        fetchPpData();
+    }, [selectedUnit, selectedYear, selectedMonth]); 
+
+    // useEffect 2: Mengambil data Rilis (Semua Unit, Hanya per Tahun)
+    useEffect(() => {
+        fetchRilisData();
+    }, [selectedYear]); 
 
     // --- FUNGSI HELPER ---
     const formatProductionValue = (value) => {
@@ -60,6 +106,10 @@ const PackingPlantDashboard = () => {
         const finalValue = isNaN(numericValue) ? 0 : numericValue;
         return finalValue.toLocaleString(undefined, { maximumFractionDigits: 0, minimumFractionDigits: 0 });
     };
+    
+    // Lookup nama unit spesifik
+    const selectedUnitObject = allowedUnitsList.find(unit => unit.id_unit.toString() === selectedUnit);
+    const selectedUnitName = selectedUnitObject ? selectedUnitObject.nama_unit : '';
     
     const totalMuatTitle = `${monthNames[selectedMonth - 1]} ${selectedYear}`;
     
@@ -124,26 +174,42 @@ const PackingPlantDashboard = () => {
             </div>
 
             
-            {/* 2. AREA VISUALISASI CHART */}
-            {selectedUnit && !isLoading && !error && (
-                <div className="grid grid-cols-1 gap-6 mt-6">
-                    
-                    {/* CHART HARIAN */}
+            {/* 2. AREA VISUALISASI CHART (Layout 3-Row Stacked) */}
+            <div className="grid grid-cols-1 gap-6 mt-6">
+                 
+                {/* ROW 1: CHART HARIAN (Per Unit) */}
+                {selectedUnit && !isLoading && !error && (
                     <div className="lg:col-span-1">
-                         <PackingPlantDailyChart dailyReport={ppData.dailyReport} />
+                        <PackingPlantDailyChart 
+                            dailyReport={ppData.dailyReport} 
+                            unitName={selectedUnitName} 
+                        />
                     </div>
-                    
-                    {/* CHART BULANAN */}
+                )}
+                
+                {/* ROW 2: CHART BULANAN (Per Unit) */}
+                {selectedUnit && !isLoading && !error && (
                     <div className="lg:col-span-1">
                         <PackingPlantMonthlyChart monthlyReport={ppData.monthlyReport} />
                     </div>
-                </div>
-            )}
+                )}
+                
+                {/* ROW 3: CHART RILIS (Komparasi Semua Unit) - Di posisi paling bawah */}
+                 {selectedYear && (
+                     <div className="lg:col-span-1">
+                         <RilisPackingPlantChart 
+                            rilisData={rilisData} 
+                            selectedYear={selectedYear} 
+                         />
+                     </div>
+                 )}
+                
+            </div>
             
             {/* Pesan jika belum ada unit yang dipilih */}
             {!selectedUnit && !isLoading && (
                 <p className="text-center text-gray-500 mt-10 p-4 bg-yellow-100 rounded-lg border border-yellow-300">
-                    Silakan pilih **Unit Kerja** untuk menampilkan data dashboard.
+                    Silakan pilih **Unit Kerja** untuk menampilkan data dashboard harian dan bulanan.
                 </p>
             )}
         </div>

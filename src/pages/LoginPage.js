@@ -32,7 +32,7 @@ const LoginPage = () => {
                 </h1>
 
                 <p className="text-gray-500 text-xs md:text-sm mt-1 text-center">
-                    Masukkan User ID & Password untuk mengakses sistem.
+                    Masukkan Username & Password untuk mengakses sistem.
                 </p>
 
                 <form onSubmit={handleSubmit} className="w-full max-w-sm mt-6 space-y-3">

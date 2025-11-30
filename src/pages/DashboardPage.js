@@ -1,15 +1,15 @@
-// src/pages/DashboardPage.js (MODIFIED)
+// src/pages/DashboardPage.js (KODE FINAL)
 
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
-// Hapus import { PabrikUnits, BKSUnits } karena kita pakai groupName string
 
 import UnitSelector from '../components/UnitSelector';
 import DailyChart from '../components/DailyChart';         
 import HambatanPieChart from '../components/HambatanPieChart'; 
 import MonthlyChart from '../components/MonthlyChart';     
+import RilisProduksiChart from '../components/RilisProduksiChart'; // Import Rilis Chart
 
 const API_URL = 'http://localhost:5000/api';
 
@@ -24,13 +24,16 @@ const DashboardPage = ({ unitGroup }) => {
     const [selectedYear, setSelectedYear] = useState(today.getFullYear());
     
     // State tambahan untuk menyimpan semua unit yang diizinkan (agar bisa lookup nama)
-    const [allowedUnitsList, setAllowedUnitsList] = useState([]); // <-- BARU
+    const [allowedUnitsList, setAllowedUnitsList] = useState([]); 
     
     const [dashboardData, setDashboardData] = useState({ 
         dailyReport: [], 
         monthlyReport: [],
         totalProductionMTD: 0 
     });
+    
+    // State Rilis
+    const [rilisData, setRilisData] = useState([]); // <-- Data Rilis
     
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState(null);
@@ -41,23 +44,24 @@ const DashboardPage = ({ unitGroup }) => {
     ];
     const availableYears = [2025, 2024, 2023]; 
 
-    // --- LOGOUT HANDLER ---
+    // --- FUNGSI HELPER ---
+    const getGroupName = () => unitGroup === 'pabrik' ? 'Pabrik' : unitGroup === 'bks' ? 'BKS' : 'Global';
+    const groupDisplay = getGroupName();
+
     const handleLogout = () => {
         logout();
         navigate('/login');
     };
 
-    // --- FUNGSI FETCH MASTER DATA (Untuk lookup nama unit) ---
+    // --- FETCH MASTER DATA (Untuk lookup nama unit) ---
     useEffect(() => {
         const fetchUnitsList = async () => {
             try {
                 const res = await axios.get(`${API_URL}/units`);
                 
-                // Simpan daftar lengkap (atau yang sudah difilter)
-                const groupName = unitGroup === 'pabrik' ? 'Pabrik' : unitGroup === 'bks' ? 'BKS' : 'Global';
                 let filteredUnits = res.data;
-                if (groupName !== 'Global') {
-                    filteredUnits = res.data.filter(unit => unit.group_name === groupName);
+                if (groupDisplay !== 'Global') {
+                    filteredUnits = res.data.filter(unit => unit.group_name === groupDisplay);
                 }
                 
                 setAllowedUnitsList(filteredUnits);
@@ -69,13 +73,27 @@ const DashboardPage = ({ unitGroup }) => {
     }, [unitGroup]);
 
 
-    // --- FUNGSI PENGAMBILAN DATA DASHBOARD ---
+    // --- FETCH DATA RILIS (Semua Unit, Dynamic Group) ---
+    const fetchRilis = async () => {
+        if (groupDisplay === 'Global') return setRilisData([]);
+        
+        try {
+            // API path disinkronkan dengan unitGroup (pabrik/bks)
+            const res = await axios.get(`${API_URL}/produksi/${unitGroup}/rilis/${selectedYear}`);
+            setRilisData(res.data);
+        } catch (err) {
+            console.error(`Gagal ambil data rilis ${groupDisplay}:`, err);
+            // setError(`Gagal memuat Rilis Data untuk ${groupDisplay}.`); // Komentar ini untuk mencegah error alert
+        }
+    };
+
+
+    // --- FUNGSI PENGAMBILAN DATA DASHBOARD (Per Unit) ---
     useEffect(() => {
         if (selectedUnit && selectedYear && selectedMonth) {
             setIsLoading(true);
             setError(null);
             
-            // Panggil API dengan filter unit ID, tahun, dan bulan
             axios.get(`${API_URL}/dashboard/${selectedUnit}/${selectedYear}/${selectedMonth}`)
                  .then(res => {
                      setDashboardData(res.data);
@@ -92,9 +110,14 @@ const DashboardPage = ({ unitGroup }) => {
                      setIsLoading(false);
                  });
         } else {
-            setDashboardData({ dailyReport: [], monthlyReport: [], totalProductionMTD: 0 });
+            setDashboardData({ dailyReport: [], monthlyReport: [], totalProductionMTD: 0, hambatanSummary: {} });
         }
     }, [selectedUnit, selectedYear, selectedMonth, logout, navigate]);
+    
+    // EFFECT 2: Mengambil data Rilis (Dipicu saat tahun atau group berubah)
+    useEffect(() => {
+        fetchRilis();
+    }, [selectedYear, unitGroup]); // <-- Sinkronkan dengan unitGroup
 
 
     // --- LOGIC LOOKUP NAMA UNIT AKTIF ---
@@ -109,10 +132,6 @@ const DashboardPage = ({ unitGroup }) => {
         return finalValue.toLocaleString(undefined, { maximumFractionDigits: 0, minimumFractionDigits: 0 });
     };
     
-    // Tentukan Judul dan Unit Group Filter String
-    const allowedGroupName = unitGroup === 'pabrik' ? 'Pabrik' : unitGroup === 'bks' ? 'BKS' : undefined;
-    const groupDisplay = allowedGroupName ? allowedGroupName : 'Global';
-
     const totalProduksiTitle = `${monthNames[selectedMonth - 1]} ${selectedYear}`;
     const hambatanChartTitle = `Total Hambatan ${monthNames[selectedMonth - 1]} ${selectedYear}`;
 
@@ -122,9 +141,17 @@ const DashboardPage = ({ unitGroup }) => {
     return (
         <div className="min-h-screen bg-gray-50 p-8">
             
-            {/* ... (Header dan Kontrol Utama tetap sama) ... */}
+            <div className="flex justify-between items-end mb-6 border-b pb-2">
+                <h1 className="text-4xl font-extrabold text-gray-900">
+                    Dashboard Kinerja {groupDisplay}
+                </h1>
+            </div>
 
-            {/* 1. BARIS KONTROL UTAMA: KPI | Bulan/Tahun | Unit Kerja */}
+            {error && <p className="text-red-600 p-4 bg-red-100 rounded-lg">{error}</p>}
+            
+            {isLoading && !error && <p className="text-center text-blue-600 p-8">Memuat data...</p>}
+
+            {/* 1. BARIS KONTROL UTAMA */}
             <div className="flex flex-col md:flex-row gap-4 mb-8 items-center justify-start">
                 
                 {/* A. TOTAL PRODUKSI KPI */}
@@ -159,30 +186,33 @@ const DashboardPage = ({ unitGroup }) => {
                     </select>
                 </div>
                 
-                {/* C. UNIT SELECTOR (Card Terakhir) */}
-                <div className="bg-white p-4 rounded-xl shadow-lg border-l-4 border-yellow-600 flex items-center">
-                    <label className="mr-2 text-sm font-medium text-gray-700">Pilih Unit:</label>
-                    <UnitSelector 
-                        onSelect={setSelectedUnit} 
-                        selectedUnit={selectedUnit} 
-                        allowedGroupName={allowedGroupName} // Pass Filter
-                    />
-                </div>
+                {/* C. UNIT SELECTOR (Hanya tampilkan jika unitGroup bukan Global) */}
+                {groupDisplay !== 'Global' && (
+                    <div className="bg-white p-4 rounded-xl shadow-lg border-l-4 border-yellow-600 flex items-center">
+                        <label className="mr-2 text-sm font-medium text-gray-700">Pilih Unit:</label>
+                        <UnitSelector 
+                            onSelect={setSelectedUnit} 
+                            selectedUnit={selectedUnit} 
+                            allowedGroupName={groupDisplay} 
+                        />
+                    </div>
+                )}
             </div>
             {/* Akhir BARIS KONTROL UTAMA */}
 
             
             {/* 2. AREA VISUALISASI CHART */}
-            {selectedUnit && !isLoading && !error && (
-                <div className="grid grid-cols-1 gap-6 mt-6">
-                    
+            <div className="grid grid-cols-1 gap-6 mt-6">
+                 
+                {/* 2A. CHART HARIAN, HAMBATAN, BULANAN (Hanya Tampil jika unit spesifik dipilih) */}
+                {selectedUnit && !isLoading && !error && (
                     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                         
                         <div className="lg:col-span-2">
                             <DailyChart 
                                 dailyReport={dashboardData.dailyReport} 
                                 unitGroup={unitGroup} 
-                                unitName={selectedUnitName} // <-- PASS NAMA UNIT DI SINI
+                                unitName={selectedUnitName} 
                             />
                         </div>
 
@@ -192,18 +222,30 @@ const DashboardPage = ({ unitGroup }) => {
                                 title={hambatanChartTitle} 
                             />
                         </div>
+                        
+                        <div className="lg:col-span-3">
+                            <MonthlyChart monthlyReport={dashboardData.monthlyReport} />
+                        </div>
                     </div>
-
-                    <div className="grid grid-cols-1">
-                        <MonthlyChart monthlyReport={dashboardData.monthlyReport} />
-                    </div>
-                </div>
-            )}
+                )}
+                
+                {/* 2B. CHART RILIS (Komparasi Semua Unit) - Tampil di bawah jika group spesifik (Pabrik/BKS) */}
+                 {groupDisplay !== 'Global' && (
+                     <div className="lg:col-span-1">
+                         <RilisProduksiChart 
+                            rilisData={rilisData} 
+                            selectedYear={selectedYear} 
+                            groupName={groupDisplay} 
+                         />
+                     </div>
+                 )}
+                
+            </div>
             
             {/* Pesan jika belum ada unit yang dipilih */}
-            {!selectedUnit && !isLoading && (
+            {!selectedUnit && groupDisplay !== 'Global' && !isLoading && (
                 <p className="text-center text-gray-500 mt-10 p-4 bg-yellow-100 rounded-lg border border-yellow-300">
-                    Silakan pilih **Unit Kerja** untuk menampilkan data dashboard.
+                    Silakan pilih **Unit Kerja** untuk menampilkan data harian dan bulanan.
                 </p>
             )}
         </div>
